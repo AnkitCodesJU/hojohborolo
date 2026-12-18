@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ADMIN_ROSTER, TEAM_ROSTER } from "@/config/roster";
 import { memoryStore } from "@/lib/memoryStore";
 import type { UserSession } from "@/types/event";
@@ -124,5 +124,36 @@ describe("memoryStore end-to-end event flow", () => {
     const teamBoardPublic = memoryStore.getLeaderboard(team2Session);
     expect(teamBoardPublic.public).toBe(true);
     expect(teamBoardPublic.entries[0]?.totalScore).toBe(35);
+  });
+
+  it("lazily finalizes an expired voting round server-side in getLiveState", () => {
+    vi.useFakeTimers();
+    const base = new Date("2026-12-19T10:00:00.000Z");
+    vi.setSystemTime(base);
+
+    try {
+      memoryStore.resetForTest();
+      memoryStore.applyStageAction(adminSession, {
+        action: "select_team",
+        teamId: "team-03",
+      });
+      memoryStore.applyStageAction(adminSession, {
+        action: "start_voting",
+      });
+
+      const before = memoryStore.getLiveState(adminSession);
+      expect(before.stageState.phase).toBe("voting");
+
+      // Advance 45s + 2.5s (past 2s grace window)
+      vi.setSystemTime(new Date(base.getTime() + 47_500));
+
+      const after = memoryStore.getLiveState(adminSession);
+      expect(after.stageState.phase).toBe("closed");
+      expect(after.effectivePhase).toBe("closed");
+      const team3 = after.teams.find((t) => t.id === "team-03");
+      expect(team3?.hasPresented).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

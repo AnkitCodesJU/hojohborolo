@@ -145,8 +145,8 @@ describe("aggregateLeaderboard", () => {
     expect(first.peerVotesCount).toBe(19);
   });
 
-  it("assigns standard competition ranking (1, 2, 2, 4) on ties and supports custom tie-breakers", () => {
-    const teams = makeTeams(4);
+  it("breaks ties by higher OC score by default, shares ranks on exact ties, and supports custom tie-breakers", () => {
+    const teams = makeTeams(5);
     const votes: VoteRecord[] = [
       {
         targetTeamId: "team-01",
@@ -183,14 +183,22 @@ describe("aggregateLeaderboard", () => {
         voterTeamId: null,
         score: 5,
       },
+      {
+        targetTeamId: "team-05",
+        voterKey: "admin:a1",
+        voterRole: "admin",
+        voterTeamId: null,
+        score: 5,
+      },
     ];
 
     const defaultBoard = aggregateLeaderboard(teams, votes);
     expect(defaultBoard.map((r) => [r.teamId, r.totalScore, r.rank])).toEqual([
       ["team-01", 25, 1],
-      ["team-02", 20, 2],
-      ["team-03", 20, 2],
-      ["team-04", 5, 4],
+      ["team-03", 20, 2], // OC 20 beats OC 10
+      ["team-02", 20, 3],
+      ["team-04", 5, 4], // Exact tie (total=5, oc=5)
+      ["team-05", 5, 4],
     ]);
 
     // Custom tie-breaker: higher peerScore wins ties
@@ -204,6 +212,7 @@ describe("aggregateLeaderboard", () => {
       ["team-02", 2],
       ["team-03", 3],
       ["team-04", 4],
+      ["team-05", 4],
     ]);
   });
 });

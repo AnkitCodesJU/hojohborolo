@@ -29,23 +29,33 @@ export function useLiveEvent(options?: {
   const [error, setError] = useState<string | null>(null);
 
   const clockOffsetRef = useRef<number>(0);
+  const requestSeqRef = useRef<number>(0);
   const stateRef = useRef<LiveStateResponse | null>(null);
   const onUpdateRef = useRef(options?.onStateUpdate);
   onUpdateRef.current = options?.onStateUpdate;
 
   const fetchLatest = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
+    const t0 = Date.now();
     try {
       const res = await fetch("/api/state", {
         cache: "no-store",
         credentials: "same-origin",
       });
       const data = await res.json();
+      const t1 = Date.now();
+
+      // Discard stale responses that resolved out of order
+      if (seq !== requestSeqRef.current) {
+        return;
+      }
+
       if (!res.ok) {
         throw new Error(data?.error || "Unable to fetch live stage state.");
       }
 
       const live = data as LiveStateResponse;
-      clockOffsetRef.current = live.serverNow - Date.now();
+      clockOffsetRef.current = live.serverNow - Math.round((t0 + t1) / 2);
       stateRef.current = live;
       setState(live);
       setRemainingMs(computeRemainingMs(live.stageState, live.serverNow));
@@ -54,6 +64,9 @@ export function useLiveEvent(options?: {
       setLoading(false);
       onUpdateRef.current?.(live);
     } catch (err) {
+      if (seq !== requestSeqRef.current) {
+        return;
+      }
       setError(
         err instanceof Error ? err.message : "Network error syncing state."
       );
@@ -102,27 +115,39 @@ export function useLiveEvent(options?: {
     }
 
     setConnectionMode("reconnecting");
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleSync = (delayMs: number) => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void fetchLatest();
+      }, delayMs);
+    };
+
     const channel = supabase
       .channel("hojohborolo-live-stage")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "stage_state" },
         () => {
-          void fetchLatest();
+          // Stage transitions are immediate priority
+          scheduleSync(50);
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "team_vote_progress" },
         () => {
-          void fetchLatest();
+          // Coalesce burst vote progress updates to prevent thundering herd
+          scheduleSync(350);
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "teams" },
         () => {
-          void fetchLatest();
+          scheduleSync(150);
         }
       )
       .subscribe((status) => {
@@ -143,6 +168,7 @@ export function useLiveEvent(options?: {
     }, 15_000);
 
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
       clearInterval(backupPollId);
       void supabase.removeChannel(channel);
     };

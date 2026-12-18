@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { VOTING_NETWORK_GRACE_MS } from "@/config/event";
 import { query } from "@/lib/db";
 import { computeRemainingMs, getEffectivePhase } from "@/lib/scoring";
 import type {
@@ -106,9 +107,59 @@ export async function fetchLiveState(
     ? new Date(serverNowRaw).getTime()
     : Date.now();
 
-  const stageRow = stageRes.rows[0];
+  let stageRow = stageRes.rows[0];
   if (!stageRow) {
     throw new Error("stage_state row (id=1) is missing. Run npm run db:migrate.");
+  }
+
+  // Server-side lazy finalization on top-level reads once voting + grace window expires
+  if (
+    !client &&
+    stageRow.phase === "voting" &&
+    !stageRow.is_paused &&
+    stageRow.timer_ends_at !== null
+  ) {
+    const endsAtMs = new Date(stageRow.timer_ends_at).getTime();
+    if (!Number.isNaN(endsAtMs) && serverNow >= endsAtMs + VOTING_NETWORK_GRACE_MS) {
+      const finalizedRes = await query<DbStageRow>(
+        `UPDATE stage_state
+         SET phase = 'closed',
+             timer_ends_at = NULL,
+             remaining_ms_when_paused = NULL,
+             is_paused = FALSE,
+             updated_at = NOW()
+         WHERE id = 1
+           AND phase = 'voting'
+           AND is_paused = FALSE
+           AND timer_ends_at IS NOT NULL
+           AND NOW() >= timer_ends_at + ($1 * INTERVAL '1 millisecond')
+         RETURNING phase, current_team_id, timer_duration_ms, timer_ends_at,
+                   remaining_ms_when_paused, is_paused, auto_open_voting,
+                   leaderboard_public, updated_at`,
+        [VOTING_NETWORK_GRACE_MS]
+      );
+      if (finalizedRes.rows[0]) {
+        stageRow = finalizedRes.rows[0];
+        if (stageRow.current_team_id) {
+          const teamUpdateRes = await query<{ presented_at: Date | string }>(
+            `UPDATE teams
+             SET has_presented = TRUE,
+                 presented_at = COALESCE(presented_at, NOW())
+             WHERE id = $1
+             RETURNING presented_at`,
+            [stageRow.current_team_id]
+          );
+          const updatedTeamRow = teamsRes.rows.find(
+            (t) => t.id === stageRow.current_team_id
+          );
+          if (updatedTeamRow) {
+            updatedTeamRow.has_presented = true;
+            updatedTeamRow.presented_at =
+              teamUpdateRes.rows[0]?.presented_at ?? new Date(serverNow);
+          }
+        }
+      }
+    }
   }
 
   const stageState = mapStageRow(stageRow);

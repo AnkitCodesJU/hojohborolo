@@ -29,7 +29,7 @@ function createPool(): Pool {
 
   return new Pool({
     connectionString: databaseUrl,
-    max: 5,
+    max: process.env.VERCEL ? 2 : 5,
     idleTimeoutMillis: 20_000,
     connectionTimeoutMillis: 8_000,
     ssl: useSsl ? { rejectUnauthorized: false } : undefined,

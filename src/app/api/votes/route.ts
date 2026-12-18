@@ -14,7 +14,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const voteSchema = z.object({
-  targetTeamId: z.string().trim().min(1),
+  targetTeamId: z.string().trim().min(1).max(64),
   score: z.number().int(),
 });
 
@@ -67,7 +67,8 @@ export async function POST(req: NextRequest) {
                 remaining_ms_when_paused, is_paused, auto_open_voting,
                 leaderboard_public, updated_at, NOW() AS server_now
          FROM stage_state
-         WHERE id = 1`
+         WHERE id = 1
+         FOR SHARE`
       );
 
       const row = stageRes.rows[0];

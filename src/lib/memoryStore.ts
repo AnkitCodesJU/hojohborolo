@@ -151,6 +151,32 @@ export const memoryStore = {
   getLiveState(session: UserSession | null): LiveStateResponse {
     const store = getStore();
     const serverNow = Date.now();
+
+    // Server-side lazy finalization: once voting + network grace expires, finalize round
+    const stage = store.stageState;
+    if (
+      stage.phase === "voting" &&
+      !stage.isPaused &&
+      stage.timerEndsAt !== null
+    ) {
+      const endsAtMs = Date.parse(stage.timerEndsAt);
+      if (!Number.isNaN(endsAtMs) && serverNow >= endsAtMs + VOTING_NETWORK_GRACE_MS) {
+        const nowIso = new Date(serverNow).toISOString();
+        stage.phase = "closed";
+        stage.timerEndsAt = null;
+        stage.remainingMsWhenPaused = null;
+        stage.isPaused = false;
+        stage.updatedAt = nowIso;
+        if (stage.currentTeamId) {
+          const team = store.teams.find((t) => t.id === stage.currentTeamId);
+          if (team) {
+            team.hasPresented = true;
+            team.presentedAt = team.presentedAt ?? nowIso;
+          }
+        }
+      }
+    }
+
     const stageState = { ...store.stageState };
     const effectivePhase = getEffectivePhase(stageState, serverNow);
     const remainingMs = computeRemainingMs(stageState, serverNow);

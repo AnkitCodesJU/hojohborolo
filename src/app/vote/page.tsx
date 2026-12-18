@@ -122,22 +122,20 @@ export default function VotePage() {
     }
   }, []);
 
+  const leaderboardPublic = Boolean(state?.stageState.leaderboardPublic);
+  const stageUpdatedAt = state?.stageState.updatedAt ?? "";
+
   useEffect(() => {
-    if (state?.stageState.leaderboardPublic) {
+    if (leaderboardPublic) {
       void fetchLeaderboard();
-    } else if (state && !state.stageState.leaderboardPublic) {
+    } else if (stageUpdatedAt) {
       setLeaderboard({
         public: false,
         entries: [],
-        updatedAt: state.stageState.updatedAt,
+        updatedAt: stageUpdatedAt,
       });
     }
-  }, [
-    state?.stageState.leaderboardPublic,
-    state?.stageState.updatedAt,
-    state,
-    fetchLeaderboard,
-  ]);
+  }, [leaderboardPublic, stageUpdatedAt, fetchLeaderboard]);
 
   async function handleVoteSubmit(scoreValue: number) {
     if (!currentTeam) return;
@@ -287,12 +285,14 @@ export default function VotePage() {
                   <Card>
                     <CardHeader
                       title={`Your score for ${currentTeam.name}`}
-                      description="0 to 10 · one vote per team · editable until voting closes"
+                      description="Tap a score (0 to 10) to save immediately · editable until voting closes"
                       action={
-                        hasVotedForCurrent && state?.myVote ? (
+                        submittingVote ? (
+                          <Badge tone="neutral">Saving…</Badge>
+                        ) : hasVotedForCurrent && state?.myVote ? (
                           <Badge tone="success">
                             <Check className="h-3 w-3" />
-                            Submitted {state.myVote.score}
+                            Saved {state.myVote.score}
                           </Badge>
                         ) : undefined
                       }
@@ -318,7 +318,10 @@ export default function VotePage() {
                                   role="radio"
                                   aria-checked={isPicked}
                                   disabled={submittingVote}
-                                  onClick={() => setSelectedScore(val)}
+                                  onClick={() => {
+                                    setSelectedScore(val);
+                                    void handleVoteSubmit(val);
+                                  }}
                                   className={`h-12 rounded-md border font-mono text-base font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B5E37]/30 ${
                                     isPicked
                                       ? "border-[#1B5E37] bg-[#1B5E37] text-white"
@@ -343,25 +346,20 @@ export default function VotePage() {
                             </Notice>
                           )}
 
-                          <Button
-                            variant="primary"
-                            size="lg"
-                            className="w-full"
-                            disabled={selectedScore === null || submittingVote}
-                            onClick={() => {
-                              if (selectedScore !== null) {
-                                void handleVoteSubmit(selectedScore);
-                              }
-                            }}
-                          >
-                            {submittingVote
-                              ? "Submitting…"
-                              : selectedScore === null
-                              ? "Select a score"
-                              : hasVotedForCurrent
-                              ? `Update score to ${selectedScore}`
-                              : `Submit score of ${selectedScore}`}
-                          </Button>
+                          {voteFeedback?.type === "error" &&
+                            selectedScore !== null && (
+                              <Button
+                                variant="primary"
+                                size="md"
+                                className="w-full"
+                                disabled={submittingVote}
+                                onClick={() =>
+                                  void handleVoteSubmit(selectedScore)
+                                }
+                              >
+                                Retry saving score of {selectedScore}
+                              </Button>
+                            )}
                         </>
                       )}
                     </div>

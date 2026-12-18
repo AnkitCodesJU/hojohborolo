@@ -7,8 +7,19 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Download, Minus, Pause, Play, Plus, RotateCcw } from "lucide-react";
+import {
+  ArrowUpRight,
+  Check,
+  Copy,
+  Download,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+} from "lucide-react";
 import { BrandHeader } from "@/components/BrandHeader";
 import { CountdownDisplay } from "@/components/CountdownDisplay";
 import { LeaderboardTable } from "@/components/LeaderboardTable";
@@ -39,7 +50,7 @@ interface PendingConfirm {
   description: string;
   confirmLabel: string;
   tone: "primary" | "danger";
-  run: () => Promise<void>;
+  run: () => Promise<unknown>;
 }
 
 function ControlGroup({
@@ -79,6 +90,7 @@ export default function AdminPage() {
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(
     null
   );
+  const [copiedResultsLink, setCopiedResultsLink] = useState(false);
 
   const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(
     null
@@ -169,20 +181,20 @@ export default function AdminPage() {
   const currentProgress = currentTeamId
     ? state?.progressByTeam[currentTeamId] ?? null
     : null;
+  const peerVotesCount = currentProgress?.peerVotesCount ?? 0;
+  const adminVotesCount = currentProgress?.adminVotesCount ?? 0;
 
   useEffect(() => {
-    if (currentProgress) {
+    if (currentTeamId) {
       void fetchAdminData();
     }
-  }, [
-    currentProgress?.peerVotesCount,
-    currentProgress?.adminVotesCount,
-    currentProgress,
-    fetchAdminData,
-  ]);
+  }, [peerVotesCount, adminVotesCount, currentTeamId, fetchAdminData]);
 
   const dispatchStageAction = useCallback(
-    async (payload: Record<string, unknown>, successText?: string) => {
+    async (
+      payload: Record<string, unknown>,
+      successText?: string
+    ): Promise<boolean> => {
       setActionBusy(true);
       setBannerMsg(null);
       try {
@@ -197,18 +209,20 @@ export default function AdminPage() {
             type: "error",
             text: data?.error || "Stage action failed.",
           });
-        } else {
-          if (successText) {
-            setBannerMsg({ type: "success", text: successText });
-          }
-          await refresh();
-          await fetchAdminData();
+          return false;
         }
+        if (successText) {
+          setBannerMsg({ type: "success", text: successText });
+        }
+        await refresh();
+        await fetchAdminData();
+        return true;
       } catch {
         setBannerMsg({
           type: "error",
           text: "Network error updating stage.",
         });
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -216,55 +230,82 @@ export default function AdminPage() {
     [refresh, fetchAdminData]
   );
 
+  const stagePhase = state?.stageState.phase ?? null;
+  const stageIsPaused = Boolean(state?.stageState.isPaused);
+  const stageAutoOpen = Boolean(state?.stageState.autoOpenVoting);
+  const stageTimerEndsAt = state?.stageState.timerEndsAt ?? null;
+  const isTimerExpired = remainingMs <= 0;
+
   // Automatic transition 1: presentation -> voting when auto-open is on
   useEffect(() => {
-    if (!state || !authChecked) return;
-    const { phase, isPaused, autoOpenVoting, timerEndsAt, currentTeamId: tid } =
-      state.stageState;
+    if (!authChecked) return;
     if (
-      phase === "presenting" &&
-      !isPaused &&
-      autoOpenVoting &&
-      tid &&
-      timerEndsAt &&
-      remainingMs <= 0
+      stagePhase === "presenting" &&
+      !stageIsPaused &&
+      stageAutoOpen &&
+      currentTeamId &&
+      stageTimerEndsAt &&
+      isTimerExpired
     ) {
-      const key = `${tid}:${timerEndsAt}`;
+      const key = `${currentTeamId}:${stageTimerEndsAt}`;
       if (autoOpenFiredKeyRef.current !== key) {
         autoOpenFiredKeyRef.current = key;
         void dispatchStageAction({
           action: "start_voting",
           expectedPhase: "presenting",
-          expectedTeamId: tid,
+          expectedTeamId: currentTeamId,
+        }).then((ok) => {
+          if (!ok && autoOpenFiredKeyRef.current === key) {
+            autoOpenFiredKeyRef.current = null;
+          }
         });
       }
     }
-  }, [state, authChecked, remainingMs, dispatchStageAction]);
+  }, [
+    authChecked,
+    stagePhase,
+    stageIsPaused,
+    stageAutoOpen,
+    currentTeamId,
+    stageTimerEndsAt,
+    isTimerExpired,
+    dispatchStageAction,
+  ]);
 
   // Automatic transition 2: voting -> closed (2.4s after 0:00 so grace-window votes land)
   useEffect(() => {
-    if (!state || !authChecked) return;
-    const { phase, isPaused, timerEndsAt, currentTeamId: tid } =
-      state.stageState;
+    if (!authChecked) return;
     if (
-      phase === "voting" &&
-      !isPaused &&
-      tid &&
-      timerEndsAt &&
-      remainingMs <= 0
+      stagePhase === "voting" &&
+      !stageIsPaused &&
+      currentTeamId &&
+      stageTimerEndsAt &&
+      isTimerExpired
     ) {
-      const key = `${tid}:${timerEndsAt}`;
+      const key = `${currentTeamId}:${stageTimerEndsAt}`;
       if (autoCloseFiredKeyRef.current === key) return;
       const timer = setTimeout(() => {
         autoCloseFiredKeyRef.current = key;
         void dispatchStageAction({
           action: "close_if_expired",
-          expectedTeamId: tid,
+          expectedTeamId: currentTeamId,
+        }).then((ok) => {
+          if (!ok && autoCloseFiredKeyRef.current === key) {
+            autoCloseFiredKeyRef.current = null;
+          }
         });
       }, 2400);
       return () => clearTimeout(timer);
     }
-  }, [state, authChecked, remainingMs, dispatchStageAction]);
+  }, [
+    authChecked,
+    stagePhase,
+    stageIsPaused,
+    currentTeamId,
+    stageTimerEndsAt,
+    isTimerExpired,
+    dispatchStageAction,
+  ]);
 
   const currentTeam =
     state?.teams.find((t) => t.id === currentTeamId) ?? null;
@@ -422,6 +463,37 @@ export default function AdminPage() {
               onClick={requestToggleLeaderboard}
             >
               {isPublic ? "Hide leaderboard" : "Publish leaderboard"}
+            </Button>
+            <Link
+              href="/results"
+              target="_blank"
+              className={buttonClasses("secondary", "sm")}
+            >
+              Results page
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const url = `${window.location.origin}/results`;
+                void navigator.clipboard?.writeText(url).then(() => {
+                  setCopiedResultsLink(true);
+                  setTimeout(() => setCopiedResultsLink(false), 2000);
+                });
+              }}
+            >
+              {copiedResultsLink ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy results link
+                </>
+              )}
             </Button>
             <a
               href="/api/admin/export"

@@ -151,14 +151,20 @@ export function validateVoteSubmission(params: {
 }
 
 /**
+ * Default tie-breaker: higher OC Judge score wins exact totalScore ties.
+ */
+const DEFAULT_TIE_BREAKER: TieBreakerComparator = (a, b) =>
+  b.ocScore - a.ocScore;
+
+/**
  * Aggregates raw votes into 250-point standings (60 OC + 190 Peer).
- * Accepts an optional `tieBreaker` comparator so tie-breaking rules can be
- * plugged in later without touching aggregation or UI code.
+ * Breaks equal totalScore ties using `tieBreaker` (defaults to higher OC Judge
+ * score) and assigns standard competition ranks (1, 2, 2, 4) for remaining ties.
  */
 export function aggregateLeaderboard(
   teams: TeamDTO[],
   votes: VoteRecord[],
-  tieBreaker?: TieBreakerComparator
+  tieBreaker: TieBreakerComparator = DEFAULT_TIE_BREAKER
 ): LeaderboardEntry[] {
   const acc = new Map<
     string,
@@ -224,7 +230,7 @@ export function aggregateLeaderboard(
     return a.teamNumber - b.teamNumber;
   });
 
-  // Standard competition ranking (1, 2, 2, 4) for equal totalScore (or equal after tieBreaker)
+  // Standard competition ranking (1, 2, 2, 4) for entries equal after tieBreaker
   const ranked: LeaderboardEntry[] = [];
   for (let i = 0; i < rows.length; i++) {
     const current = rows[i];
@@ -233,7 +239,7 @@ export function aggregateLeaderboard(
       const prev = rows[i - 1];
       const isTied =
         current.totalScore === prev.totalScore &&
-        (!tieBreaker || tieBreaker(current, prev) === 0);
+        tieBreaker(current, prev) === 0;
       if (isTied) {
         rank = ranked[i - 1].rank;
       }

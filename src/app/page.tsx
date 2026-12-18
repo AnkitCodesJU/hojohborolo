@@ -208,12 +208,18 @@ export default function LoginPage() {
           </Card>
 
           <p className="mt-4 text-center text-[13px] text-[#8A8C8F]">
-            Running the projector?{" "}
             <Link
               href="/stage"
               className="font-medium text-[#1B5E37] underline-offset-4 hover:underline"
             >
               Open stage display
+            </Link>
+            <span className="mx-2 text-[#D6D4CD]">·</span>
+            <Link
+              href="/results"
+              className="font-medium text-[#1B5E37] underline-offset-4 hover:underline"
+            >
+              Official results
             </Link>
           </p>
         </section>
